@@ -1,0 +1,116 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tidebound Grid — turn-based tactics</title>
+<style>
+:root{--bg:#06222b;--panel:#0b3542;--amber:#f2b544;--ink:#eaf6f4;--mut:#9fc4c9;--bad:#ff7a6b;--tide:#1b7f9e}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(900px 500px at 50% -10%,#114b5e,var(--bg));color:var(--ink);font-family:Georgia,serif;min-height:100vh}
+main{max-width:980px;margin:0 auto;padding:18px}
+h1{margin:0;font-size:34px;letter-spacing:1px}h1 span{color:var(--amber)}
+.sub{color:var(--mut);margin:4px 0 14px;font-style:italic}
+.bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+.pill{background:var(--panel);border:1px solid #1d5a6e;border-radius:999px;padding:6px 14px;font-size:15px}
+button{background:var(--amber);border:0;border-radius:10px;padding:10px 18px;font:700 16px Georgia,serif;cursor:pointer;color:#231600}
+button:disabled{opacity:.4;cursor:default}
+#board{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;max-width:760px}
+.cell{aspect-ratio:1;border-radius:12px;background:#0d3d4d;border:1px solid #1d5a6e;position:relative;cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:clamp(22px,5vw,40px)}
+.cell.tide{background:linear-gradient(180deg,#146a87,var(--tide));box-shadow:inset 0 0 0 2px #57c7e8}
+.cell.move{box-shadow:inset 0 0 0 3px var(--amber)}
+.cell.sel{box-shadow:inset 0 0 0 3px #fff}
+.cell .hp{position:absolute;bottom:3px;right:6px;font-size:13px;font-weight:700}
+.cell .bar{position:absolute;bottom:2px;left:6px;right:44px;height:5px;background:#123;border-radius:3px;overflow:hidden}.cell .bar i{display:block;height:100%;background:#7ee08a}.cell.enemy-cell .bar i{background:#ff7a6b}
+.cell.atk{box-shadow:inset 0 0 0 3px var(--bad)}
+.cell .bd{position:absolute;top:3px;right:6px;font-size:11px}
+.cell .nm{position:absolute;top:3px;left:6px;font-size:10px;color:var(--mut);font-family:sans-serif}
+.hero{color:#ffe9b0}.enemy{color:#ffb3a7}.done{opacity:.45}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px}
+@media(max-width:700px){.cols{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid #1d5a6e;border-radius:14px;padding:12px 16px}
+.card h3{margin:0 0 8px;color:var(--amber)}
+#log{height:150px;overflow:auto;font-size:14px;line-height:1.5;color:var(--mut)}
+#overlay{position:fixed;inset:0;background:rgba(3,20,26,.82);display:none;align-items:center;justify-content:center}
+#overlay .box{background:var(--panel);border:1px solid var(--amber);border-radius:18px;padding:28px;text-align:center;max-width:520px}
+#overlay button{margin:6px}
+</style></head><body><main>
+<h1>TIDEBOUND <span>GRID</span></h1>
+<p class="sub">Three keepers. Three fog waves. One tide that shoves everyone standing in it.</p>
+<div class="bar">
+  <span class="pill" id="hud-turn"></span><span class="pill" id="hud-wave"></span>
+  <span class="pill" id="hud-tide"></span><span class="pill" id="hud-kills"></span>
+  <button id="skill" disabled>Skill</button><button id="end">End turn ⏭</button><button id="restart">Restart</button>
+</div>
+<div id="board"></div>
+<div class="cols">
+  <div class="card"><h3>Selected keeper</h3><div id="unit">Click a keeper to see its skill. Gold tiles = move, red ring = can strike.</div></div>
+  <div class="card"><h3>How to play</h3><div id="help">Click a keeper, click a gold tile to move, click a fog wraith in range to strike. Each keeper also has a cooldown skill (button above): Toll (AoE+shove), Bulwark (shield), Flare (blind a foe — select Lanternist, press Skill, then click the foe). The Lanternist can click a wounded ally to mend +4. Armored foes (🛡1) shrug off 1 damage; the Knight enrages below half HP. Enemy arrows (➜ name) telegraph who they hunt. The blue tide column floods at end of turn: −1 HP and shoved right. Clear 3 waves, break the Fog Bell Knight.</div></div>
+  <div class="card"><h3>Battle log</h3><div id="log"></div></div>
+</div>
+</main>
+<div id="overlay"><div class="box"><h2 id="ov-title"></h2><p id="ov-text"></p><div id="ov-btns"></div></div></div>
+<script type="module">
+import {W,H,createGame,reachable,moveHero,heroAct,heroSkill,endTurn,chooseUpgrade,intent,at,dist} from './logic.mjs';
+const shot=new URLSearchParams(location.search).get('shot');
+let g=createGame(), sel=null, flareArm=false;
+if(shot==='battle'||shot==='boss'){ // deterministic screenshot presets
+  g.heroes[0].x=2;g.heroes[0].y=1;g.heroes[1].x=3;g.heroes[1].y=2;g.heroes[2].x=2;g.heroes[2].y=3;
+  if(shot==='boss'){g.wave=3;g.enemies.forEach((e,i)=>{e.x=5;e.y=i*2;});g.enemies[0].hp=18;}
+  else g.enemies.forEach((e,i)=>{e.x=4;e.y=i*2;});
+  g.tideCol=3; sel=g.heroes[1].id;
+}
+const $=id=>document.getElementById(id);
+function render(){
+  $('hud-turn').textContent='Turn '+g.turn;
+  $('hud-wave').textContent='Wave '+g.wave+' / 3';
+  $('hud-tide').textContent='🌊 tide floods column '+(g.tideCol+1)+' at end of turn';
+  $('hud-kills').textContent='Dissolved '+g.kills+' · score '+g.score;
+  const selU=g.heroes.find(h=>h.id===sel);
+  const moves=selU&&!selU.moved?reachable(g,selU).map(([x,y])=>x+','+y):[];
+  const sk=$('skill');
+  sk.disabled=!(selU&&!selU.acted&&selU.cd===0&&g.phase==='player');
+  sk.textContent=selU?`✦ ${selU.skill}${selU.cd>0?' ('+selU.cd+')':''}`:'Skill';
+  $('unit').innerHTML=selU?`<b>${selU.glyph} ${selU.name}</b> — HP ${selU.hp}/${selU.maxHp}${selU.shield?' 🛡'+selU.shield:''} · dmg ${selU.dmg} · range ${selU.range} · move ${selU.move}<br><b>${selU.skill}</b>${selU.cd>0?' (cooldown '+selU.cd+')':''}: ${selU.skillDesc}`:'Click a keeper to see its skill. Gold tiles = move, red ring = can strike.';
+  const b=$('board'); b.innerHTML='';
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+    const c=document.createElement('div'); c.className='cell'+(x===g.tideCol?' tide':'')+(moves.includes(x+','+y)?' move':'');
+    const u=at(g,x,y);
+    if(u){ if(u.id===sel)c.classList.add('sel');
+      if(u.side==='enemy'){c.classList.add('enemy-cell'); if(selU&&!selU.acted&&dist(selU,u)<=selU.range)c.classList.add('atk');}
+      const t=u.side==='enemy'?intent(g,u):null;
+      const bd=(u.armor?'🛡'+u.armor:'')+(u.blind?' 🙈':'')+(u.shield?' 🛡'+u.shield:'')+(u.kind==='boss'&&u.hp<=u.maxHp/2?' 😡':'');
+      c.innerHTML=`<span class="nm">${u.name}${t?' ➜ '+t.name:''}</span><span class="bd">${bd}</span><span class="${u.side}${u.side==='hero'&&(u.moved&&u.acted)?' done':''}">${u.glyph}</span><span class="bar"><i style="width:${Math.max(0,100*u.hp/u.maxHp)}%"></i></span><span class="hp">${u.hp}/${u.maxHp}♥</span>`;
+    }
+    c.onclick=()=>click(x,y,u); b.appendChild(c);
+  }
+  $('log').innerHTML=g.log.slice(-30).map(l=>`<div>${l}</div>`).join('');
+  $('log').scrollTop=1e6;
+  $('end').disabled=g.phase!=='player';
+  const ov=$('overlay');
+  if(g.phase==='upgrade'){ ov.style.display='flex'; $('ov-title').textContent='Wave cleared';
+    $('ov-text').textContent='The fog thins. Choose one boon for all keepers:';
+    $('ov-btns').innerHTML='';
+    for(const [k,label] of [['dmg','⚔ +1 damage'],['heal','♥ +3 max HP, mend 6'],['move','👢 +1 move']]){
+      const btn=document.createElement('button'); btn.textContent=label;
+      btn.onclick=()=>{chooseUpgrade(g,k);sel=null;render();}; $('ov-btns').appendChild(btn);
+    }
+  } else if(g.phase==='won'||g.phase==='lost'){ ov.style.display='flex';
+    $('ov-title').textContent=g.phase==='won'?'🌅 Dawn holds':'🌫 The fog takes the grid';
+    $('ov-text').textContent=`${g.kills} dissolved · reached wave ${g.wave} · turn ${g.turn}`;
+    $('ov-btns').innerHTML=''; const btn=document.createElement('button'); btn.textContent='Play again';
+    btn.onclick=()=>{g=createGame();sel=null;render();}; $('ov-btns').appendChild(btn);
+  } else ov.style.display='none';
+}
+function click(x,y,u){
+  if(g.phase!=='player')return;
+  if(flareArm&&u&&u.side==='enemy'){ flareArm=false; if(heroSkill(g,sel,u.id)){render();return;} }
+  const selU=g.heroes.find(h=>h.id===sel);
+  if(selU&&u&&u.id!==sel&&heroAct(g,sel,u.id)){ if(selU.moved)sel=null; render(); return; }
+  if(selU&&!u&&moveHero(g,sel,x,y)){ render(); return; }
+  if(u&&u.side==='hero') sel=u.id; else sel=null;
+  render();
+}
+$('skill').onclick=()=>{ const u=g.heroes.find(h=>h.id===sel); if(!u)return;
+  if(u.kind==='lantern'){ flareArm=true; $('unit').innerHTML='<b>Flare armed</b> — now click a foe within 3 to blind it.'; return; }
+  if(heroSkill(g,sel)) render(); };
+$('end').onclick=()=>{endTurn(g);sel=null;render();};
+$('restart').onclick=()=>{g=createGame();sel=null;render();};
+render();
+</script></body></html>
