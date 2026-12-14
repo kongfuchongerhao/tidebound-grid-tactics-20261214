@@ -1,4 +1,8 @@
 # Tidebound Grid
+[![make.fun](https://make.fun/badge/best-turn-based-tactics-game-20261213-1600.svg)](https://make.fun/bounty/best-turn-based-tactics-game-20261213-1600)
+[![rank](https://make.fun/badge/best-turn-based-tactics-game-20261213-1600/kongfuchongerhao/tidebound-grid-tactics-20261214/rank.svg)](https://make.fun/bounty/best-turn-based-tactics-game-20261213-1600/leaderboard)
+[![reward](https://make.fun/badge/best-turn-based-tactics-game-20261213-1600/kongfuchongerhao/tidebound-grid-tactics-20261214/reward.svg)](https://make.fun/bounty/best-turn-based-tactics-game-20261213-1600)
+
 Turn-based tactics on a 7x5 tidal grid. Three keepers hold against three fog
 waves and the Fog Bell Knight:
 
